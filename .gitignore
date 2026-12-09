@@ -1,0 +1,15 @@
+# Documentos Word (mantidos localmente, nao enviados ao GitHub)
+*.docx
+~$*.docx
+
+# Ambiente Python e caches
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Build do PyInstaller (executavel Windows)
+build/
+dist/
+*.spec
