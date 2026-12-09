@@ -1,0 +1,35 @@
+======================================================================
+  SISTEMA DE FISCALIZAÇÃO POR TRECHO (13 KM) - RELATÓRIO DE CÁLCULO 1
+======================================================================
+Placa do veículo     : ABC-1234 (Antigo (AAA-0000))
+Extensão do percurso : 13.00 km
+Tempo de travessia   : 10.00 min (10:00)
+Velocidade limite    : 80.0 km/h
+Velocidade média     : 78.00 km/h
+Velocidade máxima    : 130.17 km/h (em t = 5.82 min | km 7.23)
+Situação             : INFRAÇÃO DETECTADA
+
+--- TEOREMA DO VALOR MÉDIO (TVM) ---
+Hipóteses do TVM: s(t) é contínua em [0, 10.00] e derivável em (0, 10.00), com s(0)=0 e s(10.00)=13 km. Logo, existe c ∈ (0, T) com v(c) = v_méd = 78.00 km/h (c = 3.79 min (km 3.47), c = 7.29 min (km 10.00), c = 9.11 min (km 11.64)).
+Análise complementar (v_méd ≤ limite): Embora a velocidade média (78.00 km/h) não ultrapasse 80.0 km/h, a busca de pontos críticos (v'(t)=0) e o teste da derivada segunda identificaram pico de 130.17 km/h em t=5.82 min (km 7.23), caracterizando INFRAÇÃO em 2 trecho(s).
+
+Pontos onde v(c) = v_méd:
+  1. c = 3.7933 min (03:48) | posição s(c) = 3.4708 km | v(c) = 78.00 km/h
+  2. c = 7.2863 min (07:17) | posição s(c) = 9.9975 km | v(c) = 78.00 km/h
+  3. c = 9.1119 min (09:07) | posição s(c) = 11.6387 km | v(c) = 78.00 km/h
+
+--- PONTOS CRÍTICOS DA VELOCIDADE (v'(t) = 0) ---
+  1. t = 1.972 min | km 1.759 | v(t) = 45.77 km/h | v''(t) = 18.92 -> Mínimo local
+  2. t = 5.817 min | km 7.235 | v(t) = 130.17 km/h | v''(t) = -48.31 -> Máximo local
+  3. t = 8.164 min | km 10.776 | v(t) = 40.41 km/h | v''(t) = 100.17 -> Mínimo local
+
+--- TRECHOS EM EXCESSO DE VELOCIDADE (v(t) > LIMITE) ---
+  Trecho 1: t = 3.85 a 7.26 min | km 3.54 a 9.96 | duração = 3.41 min | distância = 6.417 km | v_máx = 130.17 km/h
+  Trecho 2: t = 9.16 a 10.00 min | km 11.70 a 13.00 | duração = 0.84 min | distância = 1.304 km | v_máx = 98.95 km/h
+
+Tempo total acima do limite     : 4.25 min (04:15)
+Distância total acima do limite : 7.721 km (59.39% do percurso)
+
+Observação acadêmica: O perfil instantâneo s(t) é simulado de forma
+determinística a partir da placa do veículo para fins didáticos.
+======================================================================
