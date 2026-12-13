@@ -26,6 +26,9 @@ from scipy.interpolate import CubicSpline
 from scipy.optimize import brentq
 
 
+NOME_PROGRAMA: str = "Fiscalização de Velocidade por Trecho"
+TITULO_PROGRAMA: str = "Fiscalização de Velocidade por Trecho"
+
 DISTANCIA_PERCURSO_KM: float = 13.0
 LIMITE_PADRAO_KMH: float = 80.0
 TEMPO_MIN_MINUTOS: float = 1.5
@@ -35,6 +38,7 @@ LIMITE_MAX_KMH: float = 200.0
 
 _REGEX_PLACA_ANTIGA = re.compile(r"^[A-Z]{3}-[0-9]{4}$")
 _REGEX_PLACA_MERCOSUL = re.compile(r"^[A-Z]{3}[0-9][A-Z][0-9]{2}$")
+_REGEX_HORARIO_24H = re.compile(r"^([0-9]{2}):([0-9]{2}):([0-9]{2})$")
 
 
 @dataclass(frozen=True)
@@ -99,6 +103,8 @@ class ResultadoAnalise:
     s_func: Callable[[np.ndarray | float], np.ndarray | float] = field(repr=False)
     v_func: Callable[[np.ndarray | float], np.ndarray | float] = field(repr=False)
     a_func: Callable[[np.ndarray | float], np.ndarray | float] = field(repr=False)
+    horario_entrada: str | None = None
+    horario_saida: str | None = None
 
 
 def validar_placa(placa_bruta: str) -> tuple[str, str]:
@@ -124,6 +130,82 @@ def validar_placa(placa_bruta: str) -> tuple[str, str]:
         f"Placa inválida: '{placa}'. Use o formato antigo AAA-0000 (ex.: ABC-1234) "
         "ou o padrão Mercosul AAA0A00 (ex.: ABC1D23)."
     )
+
+
+def validar_horario_24h(horario_bruto: str, nome_campo: str = "horário") -> tuple[str, int]:
+    """
+    Valida um horário no formato hh:mm:ss (24 horas) e retorna (texto_normalizado, total_segundos).
+    """
+    if not isinstance(horario_bruto, str):
+        raise ValueError(f"O {nome_campo} deve ser um texto válido no formato hh:mm:ss.")
+
+    texto = horario_bruto.strip()
+    if not texto:
+        raise ValueError(f"Informe o {nome_campo} no formato hh:mm:ss (ex.: 14:30:00).")
+
+    correspondencia = _REGEX_HORARIO_24H.match(texto)
+    if not correspondencia:
+        raise ValueError(
+            f"Formato inválido para o {nome_campo}: '{texto}'. "
+            "Use o formato hh:mm:ss (ex.: 14:30:00)."
+        )
+
+    horas = int(correspondencia.group(1))
+    minutos = int(correspondencia.group(2))
+    segundos = int(correspondencia.group(3))
+
+    if not (0 <= horas <= 23):
+        raise ValueError(
+            f"Hora inválida no {nome_campo} ('{texto}'): as horas devem estar entre 00 e 23."
+        )
+    if not (0 <= minutos <= 59):
+        raise ValueError(
+            f"Minutos inválidos no {nome_campo} ('{texto}'): os minutos devem estar entre 00 e 59."
+        )
+    if not (0 <= segundos <= 59):
+        raise ValueError(
+            f"Segundos inválidos no {nome_campo} ('{texto}'): os segundos devem estar entre 00 e 59."
+        )
+
+    total_segundos = horas * 3600 + minutos * 60 + segundos
+    return f"{horas:02d}:{minutos:02d}:{segundos:02d}", total_segundos
+
+
+def calcular_tempo_travessia(
+    horario_entrada_bruto: str,
+    horario_saida_bruto: str,
+) -> tuple[str, str, float]:
+    """
+    Calcula o tempo de travessia em minutos a partir dos horários de entrada e saída (hh:mm:ss).
+
+    Se o horário de saída for menor que o de entrada, considera passagem pela meia-noite.
+    Valida igualdade entre entrada e saída e os limites mínimo e máximo de travessia.
+    """
+    entrada_norm, seg_entrada = validar_horario_24h(horario_entrada_bruto, "horário de entrada")
+    saida_norm, seg_saida = validar_horario_24h(horario_saida_bruto, "horário de saída")
+
+    if seg_entrada == seg_saida:
+        raise ValueError(
+            f"O horário de entrada ({entrada_norm}) e o horário de saída ({saida_norm}) "
+            "não podem ser iguais."
+        )
+
+    if seg_saida < seg_entrada:
+        diff_segundos = (86400 - seg_entrada) + seg_saida
+    else:
+        diff_segundos = seg_saida - seg_entrada
+
+    minutos = diff_segundos / 60.0
+
+    if minutos < TEMPO_MIN_MINUTOS or minutos > TEMPO_MAX_MINUTOS:
+        v_implicita = DISTANCIA_PERCURSO_KM / (minutos / 60.0)
+        raise ValueError(
+            f"Tempo de travessia fora da faixa permitida ({TEMPO_MIN_MINUTOS:.1f} a {TEMPO_MAX_MINUTOS:.0f} min). "
+            f"Entrada: {entrada_norm} | Saída: {saida_norm} | "
+            f"Tempo calculado: {minutos:.2f} min (velocidade média implícita de {v_implicita:.1f} km/h)."
+        )
+
+    return entrada_norm, saida_norm, float(minutos)
 
 
 def converter_tempo_para_minutos(tempo_bruto: str | float | int) -> float:
@@ -459,6 +541,24 @@ def _maximo_no_intervalo(
     return melhor_t, melhor_v
 
 
+def analisar_percurso_por_horarios(
+    placa_bruta: str,
+    horario_entrada_bruto: str,
+    horario_saida_bruto: str,
+    limite_bruto: str | float | int = LIMITE_PADRAO_KMH,
+) -> ResultadoAnalise:
+    """
+    Executa a análise completa a partir da placa, horário de entrada e horário de saída (hh:mm:ss).
+    """
+    entrada_norm, saida_norm, tempo_total_min = calcular_tempo_travessia(
+        horario_entrada_bruto, horario_saida_bruto
+    )
+    resultado = analisar_percurso(placa_bruta, tempo_total_min, limite_bruto)
+    resultado.horario_entrada = entrada_norm
+    resultado.horario_saida = saida_norm
+    return resultado
+
+
 def analisar_percurso(
     placa_bruta: str,
     tempo_bruto: str | float | int,
@@ -685,28 +785,134 @@ def _montar_explicacao_calculo(
     )
 
 
-def gerar_relatorio_texto(resultado: ResultadoAnalise) -> str:
-    """Formata um relatório completo em texto simples para exportação em .txt ou .pdf."""
-    situacao = "INFRAÇÃO DETECTADA" if resultado.infracao else "REGULAR (SEM INFRAÇÃO)"
-    linhas = [
-        "======================================================================",
-        "  SISTEMA DE FISCALIZAÇÃO POR TRECHO (13 KM) - RELATÓRIO DE CÁLCULO 1",
-        "======================================================================",
-        f"Placa do veículo     : {resultado.placa} ({resultado.formato_placa})",
-        f"Extensão do percurso : {resultado.distancia_total_km:.2f} km",
-        f"Tempo de travessia   : {resultado.tempo_total_min:.2f} min "
-        f"({formatar_minutos_para_mmss(resultado.tempo_total_min)})",
-        f"Velocidade limite    : {resultado.limite_kmh:.1f} km/h",
-        f"Velocidade média     : {resultado.velocidade_media_kmh:.2f} km/h",
-        f"Velocidade máxima    : {resultado.velocidade_max_kmh:.2f} km/h "
-        f"(em t = {resultado.tempo_vmax_min:.2f} min | km {resultado.pos_vmax_km:.2f})",
-        f"Situação             : {situacao}",
-        "",
-        "--- TEOREMA DO VALOR MÉDIO (TVM) ---",
-        resultado.explicacao_calculo,
-        "",
-        "Pontos onde v(c) = v_méd:",
+def descricoes_graficos_relatorio() -> list[tuple[str, str]]:
+    """Retorna título e legenda explicativa simples para cada um dos quatro gráficos."""
+    return [
+        (
+            "Gráfico 1 — Posição ao longo do tempo s(t)",
+            "Mostra a distância percorrida (de 0 a 13 km) minuto a minuto e compara o trajeto real com uma viagem em velocidade constante (linha tracejada).",
+        ),
+        (
+            "Gráfico 2 — Velocidade instantânea v(t)",
+            "Mostra como a velocidade do veículo variou durante a travessia. As faixas destacadas em vermelho indicam os momentos acima do limite da via.",
+        ),
+        (
+            "Gráfico 3 — Velocidade por posição na rodovia v(s)",
+            "Mostra em quais quilômetros do percurso (0 a 13 km) o veículo acelerou ou reduziu, destacando os trechos rodoviários acima do limite.",
+        ),
+        (
+            "Gráfico 4 — Aceleração instantânea a(t)",
+            "Mostra os momentos de ganho de velocidade (aceleração positiva) e de frenagem ou redução (aceleração negativa) ao longo do tempo.",
+        ),
     ]
+
+
+def gerar_relatorio_texto(resultado: ResultadoAnalise) -> str:
+    """Formata um relatório completo em texto simples com resumo acessível e detalhes técnicos ao final."""
+    tempo_mmss = formatar_minutos_para_mmss(resultado.tempo_total_min)
+    tempo_exc_mmss = formatar_minutos_para_mmss(resultado.tempo_excesso_min)
+    if resultado.infracao:
+        situacao = (
+            "INFRAÇÃO DETECTADA — O veículo ultrapassou o limite de velocidade "
+            "permitido durante o trajeto."
+        )
+        resumo_excessos = (
+            f"O veículo excedeu o limite em {len(resultado.trechos_excesso)} trecho(s), "
+            f"percorrendo {resultado.distancia_excesso_km:.3f} km ({resultado.percentual_excesso:.1f}% "
+            f"do trajeto) acima da velocidade permitida durante {resultado.tempo_excesso_min:.2f} min "
+            f"({tempo_exc_mmss})."
+        )
+    else:
+        situacao = (
+            "REGULAR — O veículo manteve a velocidade dentro do limite permitido "
+            "em todo o percurso."
+        )
+        resumo_excessos = (
+            "Nenhum trecho do percurso apresentou velocidade acima do limite da via."
+        )
+
+    linhas = [
+        "========================================================================",
+        f"  {TITULO_PROGRAMA.upper()}",
+        "========================================================================",
+        "",
+        "1. RESUMO DA ANÁLISE",
+        "------------------------------------------------------------------------",
+        f"O veículo de placa {resultado.placa} ({resultado.formato_placa}) percorreu o trecho",
+        f"monitorado de {resultado.distancia_total_km:.2f} km em {resultado.tempo_total_min:.2f} minutos ({tempo_mmss}).",
+        "",
+    ]
+    if resultado.horario_entrada and resultado.horario_saida:
+        linhas.extend(
+            [
+                f"Horário de entrada     : {resultado.horario_entrada}",
+                f"Horário de saída       : {resultado.horario_saida}",
+                f"Tempo de travessia     : {resultado.tempo_total_min:.2f} min ({tempo_mmss})",
+            ]
+        )
+    linhas.extend(
+        [
+            f"Situação               : {situacao}",
+            f"Limite da via          : {resultado.limite_kmh:.1f} km/h",
+            f"Velocidade média       : {resultado.velocidade_media_kmh:.2f} km/h",
+            (
+                f"Velocidade máxima      : {resultado.velocidade_max_kmh:.2f} km/h "
+                f"(atingida aos {resultado.tempo_vmax_min:.2f} min, próximo ao km {resultado.pos_vmax_km:.2f})"
+            ),
+            "",
+            f"Trechos em excesso     : {resumo_excessos}",
+            "",
+            "2. TRECHOS COM EXCESSO DE VELOCIDADE",
+            "------------------------------------------------------------------------",
+        ]
+    )
+
+    if resultado.trechos_excesso:
+        linhas.extend(
+            [
+                f"{'Trecho':<7} | {'Início (km | min)':<19} | {'Fim (km | min)':<19} | {'Duração':<9} | {'Distância':<10} | {'Vel. Máx.':<10}",
+                "-" * 84,
+            ]
+        )
+        for idx, tr in enumerate(resultado.trechos_excesso, start=1):
+            ini_str = f"{tr.pos_inicio_km:.2f} km | {tr.tempo_inicio_min:.2f}m"
+            fim_str = f"{tr.pos_fim_km:.2f} km | {tr.tempo_fim_min:.2f}m"
+            dur_str = f"{tr.duracao_min:.2f} min"
+            dist_str = f"{tr.distancia_km:.3f} km"
+            vmax_str = f"{tr.velocidade_max_kmh:.1f} km/h"
+            linhas.append(
+                f"{idx:<7} | {ini_str:<19} | {fim_str:<19} | {dur_str:<9} | {dist_str:<10} | {vmax_str:<10}"
+            )
+    else:
+        linhas.append("  Nenhum trecho ultrapassou o limite de velocidade permitido.")
+
+    linhas.extend(
+        [
+            "",
+            "3. DESCRIÇÃO DOS GRÁFICOS",
+            "------------------------------------------------------------------------",
+        ]
+    )
+    for titulo_g, legenda_g in descricoes_graficos_relatorio():
+        linhas.append(f"  * {titulo_g}: {legenda_g}")
+
+    linhas.extend(
+        [
+            "",
+            "4. DETALHES TÉCNICOS",
+            "------------------------------------------------------------------------",
+            (
+                f"Fórmulas aplicadas: v_méd = Δs / Δt = {resultado.distancia_total_km:.0f} / "
+                f"({resultado.tempo_total_min:.2f}/60) = {resultado.velocidade_media_kmh:.2f} km/h; "
+                "v(t) = 60 · s'(t); a(t) = v'(t); distância em excesso = ∫ v(t)/60 dt nos intervalos em que v(t) > limite."
+            ),
+            "",
+            "TEOREMA DO VALOR MÉDIO (TVM):",
+            resultado.explicacao_calculo,
+            "",
+            "Pontos onde v(c) = v_méd:",
+        ]
+    )
 
     for idx, p in enumerate(resultado.pontos_tvm, start=1):
         linhas.append(
@@ -715,7 +921,7 @@ def gerar_relatorio_texto(resultado: ResultadoAnalise) -> str:
         )
 
     linhas.append("")
-    linhas.append("--- PONTOS CRÍTICOS DA VELOCIDADE (v'(t) = 0) ---")
+    linhas.append("Pontos críticos da velocidade (v'(t) = 0):")
     if resultado.pontos_criticos:
         for idx, pc in enumerate(resultado.pontos_criticos, start=1):
             linhas.append(
@@ -726,34 +932,12 @@ def gerar_relatorio_texto(resultado: ResultadoAnalise) -> str:
     else:
         linhas.append("  Nenhum ponto crítico interior encontrado.")
 
-    linhas.append("")
-    linhas.append("--- TRECHOS EM EXCESSO DE VELOCIDADE (v(t) > LIMITE) ---")
-    if resultado.trechos_excesso:
-        for idx, tr in enumerate(resultado.trechos_excesso, start=1):
-            linhas.append(
-                f"  Trecho {idx}: t = {tr.tempo_inicio_min:.2f} a {tr.tempo_fim_min:.2f} min | "
-                f"km {tr.pos_inicio_km:.2f} a {tr.pos_fim_km:.2f} | "
-                f"duração = {tr.duracao_min:.2f} min | distância = {tr.distancia_km:.3f} km | "
-                f"v_máx = {tr.velocidade_max_kmh:.2f} km/h"
-            )
-        linhas.extend(
-            [
-                "",
-                f"Tempo total acima do limite     : {resultado.tempo_excesso_min:.2f} min "
-                f"({formatar_minutos_para_mmss(resultado.tempo_excesso_min)})",
-                f"Distância total acima do limite : {resultado.distancia_excesso_km:.3f} km "
-                f"({resultado.percentual_excesso:.2f}% do percurso)",
-            ]
-        )
-    else:
-        linhas.append("  Nenhum trecho excedeu o limite de velocidade permitido.")
-
     linhas.extend(
         [
             "",
-            "Observação acadêmica: O perfil instantâneo s(t) é simulado de forma",
-            "determinística a partir da placa do veículo para fins didáticos.",
-            "======================================================================",
+            "Observação: O perfil instantâneo s(t) é modelado de forma determinística",
+            "a partir da placa do veículo para fins educacionais e demonstrativos.",
+            "========================================================================",
         ]
     )
     return "\n".join(linhas)

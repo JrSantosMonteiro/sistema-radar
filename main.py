@@ -1,5 +1,5 @@
 """
-Ponto de entrada do Sistema Desktop de Fiscalização por Trecho (13 km).
+Ponto de entrada do aplicativo Fiscalização de Velocidade por Trecho.
 
 Execute diretamente no Windows ou Linux com:
     python main.py

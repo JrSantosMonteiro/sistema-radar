@@ -27,8 +27,11 @@ if str(RAIZ_PROJETO) not in sys.path:
 from calculo import (  # noqa: E402
     DISTANCIA_PERCURSO_KM,
     analisar_percurso,
+    analisar_percurso_por_horarios,
+    calcular_tempo_travessia,
     converter_tempo_para_minutos,
     gerar_relatorio_texto,
+    validar_horario_24h,
     validar_limite_velocidade,
     validar_placa,
 )
@@ -158,3 +161,64 @@ def test_relatorio_texto_contem_informacoes_principais() -> None:
     assert "BRA2E19" in texto
     assert "13.00 km" in texto
     assert "TEOREMA DO VALOR MÉDIO" in texto
+
+
+def test_calcular_tempo_travessia_caso_normal() -> None:
+    ent, sai, minutos = calcular_tempo_travessia("14:00:00", "14:06:00")
+    assert ent == "14:00:00"
+    assert sai == "14:06:00"
+    assert minutos == pytest.approx(6.0)
+
+    res = analisar_percurso_por_horarios("BRB-7896", "14:00:00", "14:06:00", "80")
+    assert res.tempo_total_min == pytest.approx(6.0)
+    assert res.velocidade_media_kmh == pytest.approx(130.0)
+    assert res.horario_entrada == "14:00:00"
+    assert res.horario_saida == "14:06:00"
+
+    texto = gerar_relatorio_texto(res)
+    assert "14:00:00" in texto
+    assert "14:06:00" in texto
+    assert "6.00 min" in texto
+
+
+def test_calcular_tempo_travessia_passagem_meia_noite() -> None:
+    ent, sai, minutos = calcular_tempo_travessia("23:58:00", "00:06:00")
+    assert ent == "23:58:00"
+    assert sai == "00:06:00"
+    assert minutos == pytest.approx(8.0)
+
+    res = analisar_percurso_por_horarios("ABC-1234", "23:50:00", "00:10:00", "80")
+    assert res.tempo_total_min == pytest.approx(20.0)
+    assert res.velocidade_media_kmh == pytest.approx(39.0)
+
+
+def test_calcular_tempo_travessia_horarios_iguais() -> None:
+    with pytest.raises(ValueError, match="iguais"):
+        calcular_tempo_travessia("14:30:00", "14:30:00")
+
+
+@pytest.mark.parametrize(
+    "horario_invalido",
+    ["", "   ", "14:30", "14:30:00:00", "9:30:00", "14-30-00", "abc", "24:00:00", "14:60:00", "14:30:60"],
+)
+def test_validar_horario_formato_invalido(horario_invalido: str) -> None:
+    with pytest.raises(ValueError):
+        validar_horario_24h(horario_invalido)
+
+
+@pytest.mark.parametrize(
+    "entrada,saida,tempo_esperado_str",
+    [
+        ("14:00:00", "14:01:00", "1.00 min"),
+        ("08:00:00", "14:00:00", "360.00 min"),
+    ],
+)
+def test_calcular_tempo_travessia_fora_dos_limites(
+    entrada: str, saida: str, tempo_esperado_str: str
+) -> None:
+    with pytest.raises(ValueError) as exc_info:
+        calcular_tempo_travessia(entrada, saida)
+    mensagem = str(exc_info.value)
+    assert entrada in mensagem
+    assert saida in mensagem
+    assert tempo_esperado_str in mensagem
