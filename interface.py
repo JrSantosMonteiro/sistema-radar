@@ -32,9 +32,12 @@ from PIL import Image, ImageDraw, ImageTk
 from calculo import (
     DISTANCIA_PERCURSO_KM,
     LIMITE_PADRAO_KMH,
+    MODO_PERFIL_CONSTANTE,
+    MODO_PERFIL_OSCILATORIO,
     NOME_PROGRAMA,
     TITULO_PROGRAMA,
     ResultadoAnalise,
+    analisar_percurso,
     analisar_percurso_por_horarios,
     calcular_tempo_travessia,
     descricoes_graficos_relatorio,
@@ -73,6 +76,10 @@ COR_VERDE_FG = "#166534"
 COR_VERMELHO_BG = "#FEE2E2"
 COR_VERMELHO_BORDA = "#FCA5A5"
 COR_VERMELHO_FG = "#991B1B"
+
+COR_AMBAR_BG = "#FEF3C7"
+COR_AMBAR_BORDA = "#FCD34D"
+COR_AMBAR_FG = "#92400E"
 
 COR_AZUL_CURVA = "#2563EB"
 COR_TEAL = "#0F766E"
@@ -791,6 +798,10 @@ class AplicacaoRadarCalculo:
         self._container_modos_geral: tk.Frame | None = None
         self._toolbar_geral: NavigationToolbar2Tk | None = None
         self._kpi_labels_valor: dict[str, tk.Label] = {}
+        self._kpi_labels_titulo: dict[str, tk.Label] = {}
+        self._lbl_titulo_excessos: tk.Label | None = None
+        self._modo_perfil: str = MODO_PERFIL_OSCILATORIO
+        self._botoes_modo_perfil: dict[str, tk.Label] = {}
 
         self._configurar_estilo()
         self._construir_layout()
@@ -887,7 +898,10 @@ class AplicacaoRadarCalculo:
         rodape.pack(side="bottom", fill="x")
         tk.Label(
             rodape,
-            text="Aviso: Perfil simulado para fins didáticos (modelo determinístico baseado na placa do veículo).",
+            text=(
+                "Aviso: Apenas v_méd > v_limite comprova infração pelo TVM; "
+                "o perfil oscilatório é uma simulação didática baseada na placa."
+            ),
             bg="#FEF3C7",
             fg="#92400E",
             font=("Segoe UI", 8, "bold"),
@@ -1139,13 +1153,15 @@ class AplicacaoRadarCalculo:
             padx=7,
             pady=2,
         )
-        tk.Label(
+        lbl_titulo = tk.Label(
             tile,
             text=titulo,
             bg=COR_SURFACE,
             fg="#334155",
             font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
+        )
+        lbl_titulo.pack(anchor="w")
+        self._kpi_labels_titulo[chave] = lbl_titulo
         lbl_valor = tk.Label(
             tile,
             textvariable=var,
@@ -1300,13 +1316,14 @@ class AplicacaoRadarCalculo:
         self.txt_explicacao.configure(state="disabled")
 
         # Tabela de pontos de excesso
-        tk.Label(
+        self._lbl_titulo_excessos = tk.Label(
             box,
             text="Pontos de excesso de velocidade:",
             bg=COR_CARD,
             fg=COR_SUBTEXTO,
             font=("Segoe UI", 8, "bold"),
-        ).pack(anchor="w", pady=(0, 2))
+        )
+        self._lbl_titulo_excessos.pack(anchor="w", pady=(0, 2))
 
         frame_tree = tk.Frame(
             box,
@@ -1359,7 +1376,56 @@ class AplicacaoRadarCalculo:
     def _construir_painel_graficos(self, parent: tk.Frame) -> None:
         # Barra superior moderna de abas estilo pílula (sem numeração)
         barra_abas = tk.Frame(parent, bg=COR_FUNDO)
-        barra_abas.pack(fill="x", pady=(0, 8))
+        barra_abas.pack(fill="x", pady=(0, 5))
+
+        # Barra de seleção do modo de perfil de velocidade (Constante TVM vs Oscilatório Didático)
+        barra_perfil = tk.Frame(
+            parent,
+            bg=COR_CARD,
+            highlightbackground=COR_BORDA,
+            highlightthickness=1,
+            padx=8,
+            pady=4,
+        )
+        barra_perfil.pack(fill="x", pady=(0, 7))
+
+        tk.Label(
+            barra_perfil,
+            text="Modo de perfil:",
+            bg=COR_CARD,
+            fg=COR_SUBTEXTO,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, 8))
+
+        seletor_perfil = tk.Frame(barra_perfil, bg="#E2E8F0", padx=2, pady=2)
+        seletor_perfil.pack(side="left")
+
+        for modo, rotulo in (
+            (MODO_PERFIL_CONSTANTE, "Constante (Mínimo TVM)"),
+            (MODO_PERFIL_OSCILATORIO, "Oscilatório Simulado (Didático)"),
+        ):
+            btn_p = tk.Label(
+                seletor_perfil,
+                text=rotulo,
+                font=("Segoe UI", 8, "bold"),
+                padx=9,
+                pady=3,
+                cursor="hand2",
+                bd=0,
+            )
+            btn_p.pack(side="left", padx=1)
+            btn_p.bind("<Button-1>", lambda _e, m=modo: self.selecionar_modo_perfil(m))
+            self._botoes_modo_perfil[modo] = btn_p
+
+        tk.Label(
+            barra_perfil,
+            text="v(t) = v_méd vs. simulação didática",
+            bg=COR_CARD,
+            fg=COR_MUTED,
+            font=("Segoe UI", 8),
+        ).pack(side="right", padx=(6, 2))
+
+        self._atualizar_estilo_botoes_perfil()
 
         abas = [
             ("posicao", "Posição s(t)"),
@@ -1573,6 +1639,45 @@ class AplicacaoRadarCalculo:
     def _ao_rolar_geral(self, event: tk.Event) -> None:
         if self._canvas_scroll_geral is not None and event.delta:
             self._canvas_scroll_geral.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+    def _atualizar_estilo_botoes_perfil(self) -> None:
+        for modo, btn in self._botoes_modo_perfil.items():
+            if modo == self._modo_perfil:
+                btn.configure(bg=COR_PRIMARIA, fg="#FFFFFF")
+            else:
+                btn.configure(bg="#E2E8F0", fg=COR_SUBTEXTO)
+
+    def selecionar_modo_perfil(self, modo: str) -> None:
+        """Alterna entre Perfil Constante (Mínimo TVM) e Perfil Oscilatório Simulado (Didático)."""
+        if modo not in (MODO_PERFIL_CONSTANTE, MODO_PERFIL_OSCILATORIO):
+            return
+        if modo == self._modo_perfil and self.resultado_atual is not None:
+            return
+        self._modo_perfil = modo
+        self._atualizar_estilo_botoes_perfil()
+
+        res_atual = self.resultado_atual
+        if res_atual is None:
+            return
+
+        if res_atual.horario_entrada and res_atual.horario_saida:
+            novo_res = analisar_percurso_por_horarios(
+                res_atual.placa,
+                res_atual.horario_entrada,
+                res_atual.horario_saida,
+                res_atual.limite_kmh,
+                modo_perfil=modo,
+            )
+        else:
+            novo_res = analisar_percurso(
+                res_atual.placa,
+                res_atual.tempo_total_min,
+                res_atual.limite_kmh,
+                modo_perfil=modo,
+            )
+        self.resultado_atual = novo_res
+        self._atualizar_painel_resultados(novo_res)
+        self._atualizar_graficos(novo_res)
 
     def selecionar_modo_geral(self, modo: str) -> None:
         """Alterna a visualização da aba Visão Geral entre Grade 2x2 e Lista de gráficos."""
@@ -1877,13 +1982,22 @@ class AplicacaoRadarCalculo:
             chave, float(event.xdata), res, estado
         )
         excesso = v_val > res.limite_kmh
-        cor_ponto = "#EF4444" if excesso else "#2563EB"
-        cor_borda_tip = "#F87171" if excesso else "#38BDF8"
-        status_txt = (
-            f"▲ +{_fmt_num(v_val - res.limite_kmh, 1)} km/h acima do limite"
-            if excesso
-            else "✓ Dentro do limite"
-        )
+        if excesso and res.infracao:
+            cor_ponto = "#EF4444"
+            cor_borda_tip = "#F87171"
+            status_txt = (
+                f"▲ +{_fmt_num(v_val - res.limite_kmh, 1)} km/h acima do limite (infração TVM)"
+            )
+        elif excesso:
+            cor_ponto = "#F59E0B"
+            cor_borda_tip = "#FBBF24"
+            status_txt = (
+                f"▲ +{_fmt_num(v_val - res.limite_kmh, 1)} km/h acima (simulação; sem infração)"
+            )
+        else:
+            cor_ponto = "#2563EB"
+            cor_borda_tip = "#38BDF8"
+            status_txt = "✓ Dentro do limite"
 
         linhas_tip = [
             f"Velocidade: {_fmt_num(v_val, 1)} km/h",
@@ -1920,10 +2034,16 @@ class AplicacaoRadarCalculo:
         estado.visivel = True
 
         if estado.lbl_telemetria is not None:
+            if excesso and res.infracao:
+                bg_tel, fg_tel = COR_VERMELHO_BG, COR_VERMELHO_FG
+            elif excesso:
+                bg_tel, fg_tel = COR_AMBAR_BG, COR_AMBAR_FG
+            else:
+                bg_tel, fg_tel = "#EFF6FF", COR_PRIMARIA_HOVER
             estado.lbl_telemetria.configure(
                 text=f"Vel.: {_fmt_num(v_val, 1)} km/h  •  t = {formatar_minutos_para_mmss(t_val)}  •  km {_fmt_num(s_val, 2)}",
-                bg=COR_VERMELHO_BG if excesso else "#EFF6FF",
-                fg=COR_VERMELHO_FG if excesso else COR_PRIMARIA_HOVER,
+                bg=bg_tel,
+                fg=fg_tel,
             )
 
         if estado.bg_cache is not None:
@@ -2159,13 +2279,23 @@ class AplicacaoRadarCalculo:
         horario_entrada: str,
         horario_saida: str,
         limite: str = "80",
+        modo_perfil: str | None = None,
     ) -> ResultadoAnalise:
         """Preenche os campos e executa o cálculo programaticamente (útil para testes/capturas)."""
+        if modo_perfil is not None and modo_perfil in (MODO_PERFIL_CONSTANTE, MODO_PERFIL_OSCILATORIO):
+            self._modo_perfil = modo_perfil
+            self._atualizar_estilo_botoes_perfil()
         self.var_placa.set(placa.upper())
         self.var_horario_entrada.set(horario_entrada)
         self.var_horario_saida.set(horario_saida)
         self.var_limite.set(limite)
-        resultado = analisar_percurso_por_horarios(placa, horario_entrada, horario_saida, limite)
+        resultado = analisar_percurso_por_horarios(
+            placa,
+            horario_entrada,
+            horario_saida,
+            limite,
+            modo_perfil=self._modo_perfil,
+        )
         self.resultado_atual = resultado
         self._atualizar_tempo_calculado()
         self._atualizar_estado_controles_calculo(calculado=True)
@@ -2181,6 +2311,7 @@ class AplicacaoRadarCalculo:
                 self.var_horario_entrada.get(),
                 self.var_horario_saida.get(),
                 self.var_limite.get(),
+                modo_perfil=self._modo_perfil,
             )
         except ValueError as err:
             messagebox.showerror("Entrada inválida", str(err), parent=self.root)
@@ -2230,6 +2361,14 @@ class AplicacaoRadarCalculo:
         )
         for lbl_kpi in self._kpi_labels_valor.values():
             lbl_kpi.configure(fg=COR_TEXTO)
+        if "vmax" in self._kpi_labels_titulo:
+            self._kpi_labels_titulo["vmax"].configure(text="Velocidade máxima")
+        if "dist_exc" in self._kpi_labels_titulo:
+            self._kpi_labels_titulo["dist_exc"].configure(text="Dist. em excesso")
+        if "tempo_exc" in self._kpi_labels_titulo:
+            self._kpi_labels_titulo["tempo_exc"].configure(text="Tempo em excesso")
+        if self._lbl_titulo_excessos is not None:
+            self._lbl_titulo_excessos.configure(text="Pontos de excesso de velocidade:")
 
         if self._lbl_placa_geral is not None:
             self._lbl_placa_geral.configure(text="")
@@ -2265,67 +2404,113 @@ class AplicacaoRadarCalculo:
             f"({formatar_minutos_para_mmss(res.tempo_total_min)})"
         )
         self.var_res_vmed.set(f"{_fmt_num(res.velocidade_media_kmh, 2)} km/h")
-        self.var_res_vmax.set(
-            f"{_fmt_num(res.velocidade_max_kmh, 2)} km/h (t = {_fmt_num(res.tempo_vmax_min, 2)} min)"
-        )
+        if res.modo_perfil == MODO_PERFIL_CONSTANTE:
+            self.var_res_vmax.set(f"{_fmt_num(res.velocidade_max_kmh, 2)} km/h (constante)")
+        else:
+            self.var_res_vmax.set(
+                f"{_fmt_num(res.velocidade_max_kmh, 2)} km/h (t = {_fmt_num(res.tempo_vmax_min, 2)} min)"
+            )
         self.var_res_limite.set(f"{_fmt_num(res.limite_kmh, 1)} km/h")
 
         vmed_s = _fmt_num_compacto(res.velocidade_media_kmh)
         lim_s = _fmt_num_compacto(res.limite_kmh)
         vmax_s = _fmt_num_compacto(res.velocidade_max_kmh)
 
-        if res.velocidade_media_kmh > res.limite_kmh:
+        if res.infracao:
             diff_s = _fmt_num_compacto(res.velocidade_media_kmh - res.limite_kmh)
             self.var_res_comp_limite.set(
-                f"{vmed_s} km/h de média, {diff_s} km/h acima do limite de {lim_s}"
+                f"{vmed_s} km/h de média ({diff_s} km/h acima do limite de {lim_s}) — infração comprovada pelo TVM"
             )
             self.lbl_comp_limite.configure(
                 bg="#FEF2F2", fg=COR_VERMELHO_FG, highlightbackground=COR_VERMELHO_BORDA
             )
-        elif res.infracao:
+        elif res.trechos_excesso:
             n_trechos = len(res.trechos_excesso)
             self.var_res_comp_limite.set(
-                f"Média de {vmed_s} km/h dentro do limite de {lim_s}, mas houve excesso em "
-                f"{n_trechos} trecho(s) (pico de {vmax_s} km/h)"
+                f"Média de {vmed_s} km/h dentro do limite de {lim_s} — sem infração TVM "
+                f"(picos de {vmax_s} km/h em {n_trechos} trecho(s) são apenas simulação didática)"
             )
             self.lbl_comp_limite.configure(
-                bg="#FFF7ED", fg="#9A3412", highlightbackground="#FDBA74"
+                bg=COR_AMBAR_BG, fg=COR_AMBAR_FG, highlightbackground=COR_AMBAR_BORDA
             )
         else:
-            diff_s = _fmt_num_compacto(res.limite_kmh - res.velocidade_media_kmh)
-            self.var_res_comp_limite.set(
-                f"{vmed_s} km/h de média, {diff_s} km/h abaixo do limite de {lim_s} — nenhum trecho acima"
-            )
+            diff_val = abs(res.limite_kmh - res.velocidade_media_kmh)
+            if diff_val < 1e-6:
+                self.var_res_comp_limite.set(
+                    f"{vmed_s} km/h de média, igual ao limite de {lim_s} — sem infração comprovada pelo TVM"
+                )
+            else:
+                diff_s = _fmt_num_compacto(diff_val)
+                self.var_res_comp_limite.set(
+                    f"{vmed_s} km/h de média, {diff_s} km/h abaixo do limite de {lim_s} — sem infração comprovada"
+                )
             self.lbl_comp_limite.configure(
                 bg="#F0FDF4", fg=COR_VERDE_FG, highlightbackground=COR_VERDE_BORDA
             )
 
-        # Indicadores: texto neutro; vermelho somente para o que passou do limite
+        # Títulos e cores dos KPIs: vermelho somente para excesso comprovado (v_méd > v_limite);
+        # âmbar apenas quando há excesso hipotético na simulação didática com v_méd <= v_limite.
+        if res.modo_perfil == MODO_PERFIL_CONSTANTE:
+            self._kpi_labels_titulo["vmax"].configure(text="Velocidade constante")
+        elif res.infracao:
+            self._kpi_labels_titulo["vmax"].configure(text="Vel. máx. (simulada)")
+        else:
+            self._kpi_labels_titulo["vmax"].configure(text="Vel. máx. (simulada)")
+
+        if res.infracao:
+            self._kpi_labels_titulo["dist_exc"].configure(text="Dist. em excesso")
+            self._kpi_labels_titulo["tempo_exc"].configure(text="Tempo em excesso")
+        elif res.trechos_excesso:
+            self._kpi_labels_titulo["dist_exc"].configure(text="Dist. exc. (simulada)")
+            self._kpi_labels_titulo["tempo_exc"].configure(text="Tempo exc. (simulado)")
+        else:
+            self._kpi_labels_titulo["dist_exc"].configure(text="Dist. em excesso")
+            self._kpi_labels_titulo["tempo_exc"].configure(text="Tempo em excesso")
+
         self._kpi_labels_valor["vmed"].configure(
-            fg=COR_VERMELHO_FG if res.velocidade_media_kmh > res.limite_kmh else COR_TEXTO
+            fg=COR_VERMELHO_FG if res.infracao else COR_TEXTO
         )
         self._kpi_labels_valor["vmax"].configure(
-            fg=COR_VERMELHO_FG if res.velocidade_max_kmh > res.limite_kmh else COR_TEXTO
+            fg=(
+                COR_VERMELHO_FG
+                if res.infracao
+                else (COR_LARANJA if res.velocidade_max_kmh > res.limite_kmh else COR_TEXTO)
+            )
         )
-        self._kpi_labels_valor["dist_exc"].configure(
-            fg=COR_VERMELHO_FG if res.distancia_excesso_km > 0.0 else COR_TEXTO
+        cor_exc_kpi = (
+            COR_VERMELHO_FG
+            if res.infracao
+            else (COR_LARANJA if res.distancia_excesso_km > 0.0 else COR_TEXTO)
         )
-        self._kpi_labels_valor["tempo_exc"].configure(
-            fg=COR_VERMELHO_FG if res.tempo_excesso_min > 0.0 else COR_TEXTO
-        )
+        self._kpi_labels_valor["dist_exc"].configure(fg=cor_exc_kpi)
+        self._kpi_labels_valor["tempo_exc"].configure(fg=cor_exc_kpi)
 
+        perfil_rotulo_geral = (
+            "Perfil Constante (Mínimo TVM)"
+            if res.modo_perfil == MODO_PERFIL_CONSTANTE
+            else "Perfil Oscilatório Simulado (Didático)"
+        )
         if self._lbl_placa_geral is not None:
             self._lbl_placa_geral.configure(
-                text=f"Veículo: {res.placa} ({res.formato_placa})  •  Limite da via: {lim_s} km/h"
+                text=f"Veículo: {res.placa} ({res.formato_placa})  •  Limite: {lim_s} km/h  •  {perfil_rotulo_geral}"
             )
 
         if res.infracao:
             self.badge_situacao.definir_estado(
-                "INFRAÇÃO — EXCESSO DE VELOCIDADE",
+                "INFRAÇÃO COMPROVADA (TVM)",
                 COR_VERMELHO_BG,
                 COR_VERMELHO_FG,
                 COR_VERMELHO_BORDA,
             )
+        else:
+            self.badge_situacao.definir_estado(
+                "REGULAR / SEM INFRAÇÃO COMPROVADA",
+                COR_VERDE_BG,
+                COR_VERDE_FG,
+                COR_VERDE_BORDA,
+            )
+
+        if res.trechos_excesso:
             self.var_res_dist_exc.set(
                 f"{_fmt_num(res.distancia_excesso_km, 3)} km ({_fmt_num(res.percentual_excesso, 1)}%)"
             )
@@ -2333,20 +2518,32 @@ class AplicacaoRadarCalculo:
                 f"{_fmt_num(res.tempo_excesso_min, 2)} min ({formatar_minutos_para_mmss(res.tempo_excesso_min)})"
             )
         else:
-            self.badge_situacao.definir_estado(
-                "REGULAR — DENTRO DO LIMITE",
-                COR_VERDE_BG,
-                COR_VERDE_FG,
-                COR_VERDE_BORDA,
-            )
             self.var_res_dist_exc.set("0,000 km (0,0%)")
             self.var_res_tempo_exc.set("0,00 min (00:00)")
 
-        pontos_str = "; ".join(
-            f"c = {_fmt_num(p.tempo_min, 2)} min (km {_fmt_num(p.posicao_km, 2)})"
-            for p in res.pontos_tvm
-        )
-        self.var_res_tvm.set(pontos_str or "—")
+        if self._lbl_titulo_excessos is not None:
+            if res.infracao:
+                self._lbl_titulo_excessos.configure(
+                    text="Trechos acima do limite (infração comprovada TVM):"
+                )
+            elif res.trechos_excesso:
+                self._lbl_titulo_excessos.configure(
+                    text="Trechos hipotéticos na simulação (sem infração TVM):"
+                )
+            else:
+                self._lbl_titulo_excessos.configure(text="Pontos de excesso de velocidade:")
+
+        if res.modo_perfil == MODO_PERFIL_CONSTANTE:
+            self.var_res_tvm.set(
+                f"Todo c ∈ (0, {_fmt_num(res.tempo_total_min, 2)}) min "
+                f"(ex.: c = {_fmt_num(res.tempo_total_min / 2.0, 2)} min)"
+            )
+        else:
+            pontos_str = "; ".join(
+                f"c = {_fmt_num(p.tempo_min, 2)} min (km {_fmt_num(p.posicao_km, 2)})"
+                for p in res.pontos_tvm
+            )
+            self.var_res_tvm.set(pontos_str or "—")
 
         self.txt_explicacao.configure(state="normal")
         self.txt_explicacao.delete("1.0", tk.END)
@@ -2418,15 +2615,22 @@ class AplicacaoRadarCalculo:
         posicao_legenda: str = "padrao",
         incluir_placa_titulo: bool = True,
     ) -> None:
-        ax.plot(t, s, color=COR_AZUL_CURVA, linewidth=2.4, label="Posição s(t)")
-        ax.plot(
-            [0.0, res.tempo_total_min],
-            [0.0, res.distancia_total_km],
-            linestyle="--",
-            color=COR_LARANJA,
-            linewidth=1.8,
-            label=f"Reta secante (inclinação = {_fmt_num(res.velocidade_media_kmh, 1)} km/h)",
+        eh_constante = res.modo_perfil == MODO_PERFIL_CONSTANTE
+        lbl_curva = (
+            f"Posição s(t) — Perfil constante (v_méd = {_fmt_num(res.velocidade_media_kmh, 1)} km/h)"
+            if eh_constante
+            else "Posição simulada s(t)"
         )
+        ax.plot(t, s, color=COR_AZUL_CURVA, linewidth=2.4, label=lbl_curva)
+        if not eh_constante:
+            ax.plot(
+                [0.0, res.tempo_total_min],
+                [0.0, res.distancia_total_km],
+                linestyle="--",
+                color=COR_LARANJA,
+                linewidth=1.8,
+                label=f"Reta secante / Perfil constante (v_méd = {_fmt_num(res.velocidade_media_kmh, 1)} km/h)",
+            )
 
         inclinacao_km_min = res.velocidade_media_kmh / 60.0
         span = 0.14 * res.tempo_total_min
@@ -2435,9 +2639,13 @@ class AplicacaoRadarCalculo:
                 [max(0.0, pt.tempo_min - span), min(res.tempo_total_min, pt.tempo_min + span)]
             )
             s_tang = pt.posicao_km + inclinacao_km_min * (t_tang - pt.tempo_min)
-            lbl_tang = "Tangente no ponto c (TVM)" if idx == 0 else None
-            lbl_pt = "Ponto(s) c do TVM: s'(c) = v_méd" if idx == 0 else None
-            ax.plot(t_tang, s_tang, color="#16A34A", linewidth=2.0, linestyle="-", label=lbl_tang)
+            if eh_constante:
+                lbl_tang = None
+                lbl_pt = "TVM: s'(c) = v_méd para todo c ∈ (0, T)" if idx == 0 else None
+            else:
+                lbl_tang = "Tangente no ponto c (TVM)" if idx == 0 else None
+                lbl_pt = "Ponto(s) c do TVM: s'(c) = v_méd" if idx == 0 else None
+                ax.plot(t_tang, s_tang, color="#16A34A", linewidth=2.0, linestyle="-", label=lbl_tang)
             ax.scatter(
                 [pt.tempo_min],
                 [pt.posicao_km],
@@ -2448,8 +2656,13 @@ class AplicacaoRadarCalculo:
                 label=lbl_pt,
             )
             if not compacto:
+                texto_anot = (
+                    f"∀ c ∈ (0, T)\nex.: c = {_fmt_num(pt.tempo_min, 2)} min"
+                    if eh_constante
+                    else f"c = {_fmt_num(pt.tempo_min, 2)} min\n({_fmt_num(pt.posicao_km, 2)} km)"
+                )
                 ax.annotate(
-                    f"c = {_fmt_num(pt.tempo_min, 2)} min\n({_fmt_num(pt.posicao_km, 2)} km)",
+                    texto_anot,
                     xy=(pt.tempo_min, pt.posicao_km),
                     xytext=(8, -18),
                     textcoords="offset points",
@@ -2459,6 +2672,8 @@ class AplicacaoRadarCalculo:
                 )
 
         titulo_base = "Posição s(t) e TVM" if compacto else "Posição s(t) e Teorema do Valor Médio"
+        if eh_constante and not compacto:
+            titulo_base = "Posição s(t) — Perfil Constante (TVM)"
         titulo = f"{titulo_base} — {res.placa}" if incluir_placa_titulo else titulo_base
         ax.set_title(titulo, fontsize=11.5, fontweight="bold", color=COR_TEXTO, pad=12)
         ax.set_xlabel("Tempo t (min)", color=COR_SUBTEXTO, labelpad=6)
@@ -2477,7 +2692,13 @@ class AplicacaoRadarCalculo:
         posicao_legenda: str = "padrao",
         incluir_placa_titulo: bool = True,
     ) -> None:
-        ax.plot(t, v, color=COR_AZUL_CURVA, linewidth=2.4, label="Velocidade v(t) = s'(t)")
+        eh_constante = res.modo_perfil == MODO_PERFIL_CONSTANTE
+        lbl_vel = (
+            "Perfil constante v(t) = v_méd (mínimo TVM)"
+            if eh_constante
+            else "Velocidade simulada v(t) = 60·s'(t)"
+        )
+        ax.plot(t, v, color=COR_AZUL_CURVA, linewidth=2.4, label=lbl_vel)
         ax.axhline(
             res.limite_kmh,
             color="#DC2626",
@@ -2485,65 +2706,90 @@ class AplicacaoRadarCalculo:
             linewidth=1.8,
             label=f"Limite da via ({_fmt_num_compacto(res.limite_kmh)} km/h)",
         )
-        ax.axhline(
-            res.velocidade_media_kmh,
-            color=COR_LARANJA,
-            linestyle=":",
-            linewidth=1.8,
-            label=f"Velocidade média ({_fmt_num(res.velocidade_media_kmh, 1)} km/h)",
-        )
+        if not eh_constante:
+            ax.axhline(
+                res.velocidade_media_kmh,
+                color=COR_LARANJA,
+                linestyle=":",
+                linewidth=1.8,
+                label=f"Velocidade média ({_fmt_num(res.velocidade_media_kmh, 1)} km/h)",
+            )
 
         acima = v > res.limite_kmh
         if np.any(acima):
+            if res.infracao:
+                cor_fill = "#EF4444"
+                alpha_fill = 0.24
+                lbl_fill = (
+                    "Excesso comprovado em todo o trecho (v_méd > limite)"
+                    if eh_constante
+                    else "Excesso comprovado (TVM: v_méd > limite)"
+                )
+            else:
+                cor_fill = "#F59E0B"
+                alpha_fill = 0.22
+                lbl_fill = "Excesso hipotético (simulação didática; v_méd ≤ limite)"
             ax.fill_between(
                 t,
                 res.limite_kmh,
                 v,
                 where=acima,
                 interpolate=True,
-                color="#EF4444",
-                alpha=0.24,
-                label="Trecho em excesso (v > limite)",
+                color=cor_fill,
+                alpha=alpha_fill,
+                label=lbl_fill,
             )
 
         if res.cruzamentos_limite_min:
             t_cruz = np.array(res.cruzamentos_limite_min)
             v_cruz = np.full_like(t_cruz, res.limite_kmh)
+            cor_cruz = "#B91C1C" if res.infracao else "#B45309"
+            lbl_cruz = (
+                "Cruzamentos v(t) = limite"
+                if res.infracao
+                else "Cruzamentos simulados v(t) = limite"
+            )
             ax.scatter(
                 t_cruz,
                 v_cruz,
-                color="#B91C1C",
+                color=cor_cruz,
                 marker="X",
                 s=65,
                 zorder=6,
-                label="Cruzamentos v(t) = limite",
+                label=lbl_cruz,
             )
 
-        ax.scatter(
-            [res.tempo_vmax_min],
-            [res.velocidade_max_kmh],
-            color=COR_ROXO,
-            edgecolor="#FFFFFF",
-            s=80 if not compacto else 50,
-            zorder=7,
-            label=f"Máximo: {_fmt_num(res.velocidade_max_kmh, 1)} km/h",
-        )
-        if not compacto:
-            offset_y = -24 if res.velocidade_max_kmh < res.limite_kmh * 0.96 else 10
-            ax.annotate(
-                f"Máx.: {_fmt_num(res.velocidade_max_kmh, 1)} km/h\n(t = {_fmt_num(res.tempo_vmax_min, 2)} min)",
-                xy=(res.tempo_vmax_min, res.velocidade_max_kmh),
-                xytext=(0, offset_y),
-                textcoords="offset points",
-                ha="center",
-                fontsize=8,
+        if not eh_constante:
+            ax.scatter(
+                [res.tempo_vmax_min],
+                [res.velocidade_max_kmh],
                 color=COR_ROXO,
-                fontweight="bold",
+                edgecolor="#FFFFFF",
+                s=80 if not compacto else 50,
+                zorder=7,
+                label=f"Máximo simulado: {_fmt_num(res.velocidade_max_kmh, 1)} km/h",
             )
+            if not compacto:
+                offset_y = -24 if res.velocidade_max_kmh < res.limite_kmh * 0.96 else 10
+                ax.annotate(
+                    f"Máx. sim.: {_fmt_num(res.velocidade_max_kmh, 1)} km/h\n(t = {_fmt_num(res.tempo_vmax_min, 2)} min)",
+                    xy=(res.tempo_vmax_min, res.velocidade_max_kmh),
+                    xytext=(0, offset_y),
+                    textcoords="offset points",
+                    ha="center",
+                    fontsize=8,
+                    color=COR_ROXO,
+                    fontweight="bold",
+                )
 
         if res.pontos_tvm:
             t_tvm = [p.tempo_min for p in res.pontos_tvm]
             v_tvm = [p.velocidade_kmh for p in res.pontos_tvm]
+            lbl_tvm = (
+                "TVM: v(c) = v_méd ∀ c ∈ (0, T)"
+                if eh_constante
+                else "Pontos TVM (v(c) = v_méd)"
+            )
             ax.scatter(
                 t_tvm,
                 v_tvm,
@@ -2552,11 +2798,22 @@ class AplicacaoRadarCalculo:
                 marker="o",
                 s=60,
                 zorder=6,
-                label="Pontos TVM (v(c) = v_méd)",
+                label=lbl_tvm,
             )
 
-        y_sup = max(float(np.max(v)), res.limite_kmh) * 1.20
-        titulo_base = "Velocidade Instantânea v(t)"
+        y_sup = max(float(np.max(v)), res.limite_kmh) * 1.24
+        if eh_constante:
+            titulo_base = (
+                "Velocidade Constante v(t) = v_méd"
+                if compacto
+                else "Velocidade Constante v(t) = v_méd (Mínimo Garantido pelo TVM)"
+            )
+        else:
+            titulo_base = (
+                "Velocidade Instantânea v(t)"
+                if compacto
+                else "Velocidade Simulada v(t) — Análise Didática"
+            )
         titulo = f"{titulo_base} — {res.placa}" if incluir_placa_titulo else titulo_base
         ax.set_title(
             titulo,
@@ -2581,7 +2838,13 @@ class AplicacaoRadarCalculo:
         posicao_legenda: str = "padrao",
         incluir_placa_titulo: bool = True,
     ) -> None:
-        ax.plot(s, v, color=COR_TEAL, linewidth=2.4, label="Velocidade por posição v(s)")
+        eh_constante = res.modo_perfil == MODO_PERFIL_CONSTANTE
+        lbl_curva = (
+            f"Perfil constante v(s) = {_fmt_num(res.velocidade_media_kmh, 1)} km/h"
+            if eh_constante
+            else "Velocidade simulada por posição v(s)"
+        )
+        ax.plot(s, v, color=COR_TEAL, linewidth=2.4, label=lbl_curva)
         ax.axhline(
             res.limite_kmh,
             color="#DC2626",
@@ -2592,47 +2855,67 @@ class AplicacaoRadarCalculo:
 
         acima = v > res.limite_kmh
         if np.any(acima):
+            if res.infracao:
+                cor_fill = "#EF4444"
+                cor_span = "#FCA5A5"
+                cor_mark = "#991B1B"
+                lbl_fill = "Excesso comprovado (TVM: v_méd > limite)"
+                lbl_mark = "Início/Fim de excesso (km)"
+            else:
+                cor_fill = "#F59E0B"
+                cor_span = "#FDE68A"
+                cor_mark = "#B45309"
+                lbl_fill = "Excesso hipotético (simulação; sem infração)"
+                lbl_mark = "Início/Fim hipotético (km)"
             ax.fill_between(
                 s,
                 res.limite_kmh,
                 v,
                 where=acima,
                 interpolate=True,
-                color="#EF4444",
-                alpha=0.26,
-                label="Trecho rodoviário em excesso",
+                color=cor_fill,
+                alpha=0.25,
+                label=lbl_fill,
             )
 
-        for idx, tr in enumerate(res.trechos_excesso):
-            ax.axvspan(tr.pos_inicio_km, tr.pos_fim_km, color="#FCA5A5", alpha=0.16)
-            lbl = "Início/Fim de excesso (km)" if idx == 0 else None
+            for idx, tr in enumerate(res.trechos_excesso):
+                ax.axvspan(tr.pos_inicio_km, tr.pos_fim_km, color=cor_span, alpha=0.16)
+                lbl = lbl_mark if idx == 0 else None
+                ax.scatter(
+                    [tr.pos_inicio_km, tr.pos_fim_km],
+                    [res.limite_kmh, res.limite_kmh],
+                    color=cor_mark,
+                    marker="|",
+                    s=110,
+                    linewidths=2.2,
+                    zorder=6,
+                    label=lbl,
+                )
+
+        if not eh_constante:
             ax.scatter(
-                [tr.pos_inicio_km, tr.pos_fim_km],
-                [res.limite_kmh, res.limite_kmh],
-                color="#991B1B",
-                marker="|",
-                s=110,
-                linewidths=2.2,
-                zorder=6,
-                label=lbl,
+                [res.pos_vmax_km],
+                [res.velocidade_max_kmh],
+                color=COR_ROXO,
+                edgecolor="#FFFFFF",
+                s=75,
+                zorder=7,
+                label=f"Pico simulado em km {_fmt_num(res.pos_vmax_km, 2)}",
             )
 
-        ax.scatter(
-            [res.pos_vmax_km],
-            [res.velocidade_max_kmh],
-            color=COR_ROXO,
-            edgecolor="#FFFFFF",
-            s=75,
-            zorder=7,
-            label=f"Pico em km {_fmt_num(res.pos_vmax_km, 2)}",
-        )
-
-        y_sup = max(float(np.max(v)), res.limite_kmh) * 1.20
-        titulo_base = (
-            "Velocidade × Posição (0–13 km)"
-            if compacto
-            else "Velocidade ao Longo do Percurso (0 a 13 km)"
-        )
+        y_sup = max(float(np.max(v)), res.limite_kmh) * 1.22
+        if eh_constante:
+            titulo_base = (
+                "Velocidade × Posição (Constante)"
+                if compacto
+                else "Velocidade Constante ao Longo do Percurso (0 a 13 km)"
+            )
+        else:
+            titulo_base = (
+                "Velocidade × Posição (0–13 km)"
+                if compacto
+                else "Velocidade Simulada ao Longo do Percurso (0 a 13 km)"
+            )
         titulo = f"{titulo_base} — {res.placa}" if incluir_placa_titulo else titulo_base
         ax.set_title(titulo, fontsize=11.5, fontweight="bold", color=COR_TEXTO, pad=12)
         ax.set_xlabel("Posição na rodovia s (km)", color=COR_SUBTEXTO, labelpad=6)
@@ -2651,35 +2934,49 @@ class AplicacaoRadarCalculo:
         posicao_legenda: str = "padrao",
         incluir_placa_titulo: bool = True,
     ) -> None:
-        ax.plot(t, a, color=COR_ROXO, linewidth=2.2, label="Aceleração a(t) = v'(t)")
-        ax.axhline(
-            0.0, color="#64748B", linestyle="--", linewidth=1.4, label="a(t) = 0 (pontos críticos)"
-        )
-
-        maximos = [p for p in res.pontos_criticos if p.classificacao == "Máximo local"]
-        minimos = [p for p in res.pontos_criticos if p.classificacao == "Mínimo local"]
-        if maximos:
-            ax.scatter(
-                [p.tempo_min for p in maximos],
-                [0.0] * len(maximos),
-                color="#DC2626",
-                marker="^",
-                s=70,
-                zorder=6,
-                label="Máximo local de v(t) (v'' < 0)",
+        eh_constante = res.modo_perfil == MODO_PERFIL_CONSTANTE
+        if eh_constante:
+            ax.plot(
+                t,
+                a,
+                color=COR_ROXO,
+                linewidth=2.4,
+                label="Aceleração a(t) = v'(t) = 0 (velocidade constante)",
             )
-        if minimos:
-            ax.scatter(
-                [p.tempo_min for p in minimos],
-                [0.0] * len(minimos),
-                color="#16A34A",
-                marker="v",
-                s=70,
-                zorder=6,
-                label="Mínimo local de v(t) (v'' > 0)",
+            ax.set_ylim(-5.0, 5.0)
+        else:
+            ax.plot(t, a, color=COR_ROXO, linewidth=2.2, label="Aceleração simulada a(t) = v'(t)")
+            ax.axhline(
+                0.0, color="#64748B", linestyle="--", linewidth=1.4, label="a(t) = 0 (pontos críticos)"
             )
 
-        titulo_base = "Aceleração a(t) = v'(t)" if compacto else "Aceleração Instantânea a(t) = v'(t)"
+            maximos = [p for p in res.pontos_criticos if p.classificacao == "Máximo local"]
+            minimos = [p for p in res.pontos_criticos if p.classificacao == "Mínimo local"]
+            if maximos:
+                ax.scatter(
+                    [p.tempo_min for p in maximos],
+                    [0.0] * len(maximos),
+                    color="#DC2626",
+                    marker="^",
+                    s=70,
+                    zorder=6,
+                    label="Máximo local de v(t) (v'' < 0)",
+                )
+            if minimos:
+                ax.scatter(
+                    [p.tempo_min for p in minimos],
+                    [0.0] * len(minimos),
+                    color="#16A34A",
+                    marker="v",
+                    s=70,
+                    zorder=6,
+                    label="Mínimo local de v(t) (v'' > 0)",
+                )
+
+        if eh_constante:
+            titulo_base = "Aceleração a(t) = 0 (Constante)" if compacto else "Aceleração a(t) = 0 — Perfil Constante"
+        else:
+            titulo_base = "Aceleração a(t) = v'(t)" if compacto else "Aceleração Simulada a(t) = v'(t)"
         titulo = f"{titulo_base} — {res.placa}" if incluir_placa_titulo else titulo_base
         ax.set_title(
             titulo,
@@ -2938,12 +3235,12 @@ class AplicacaoRadarCalculo:
             pdf.set_fill_color(254, 226, 226)
             pdf.set_draw_color(252, 165, 165)
             pdf.set_text_color(153, 27, 27)
-            status_banner = "INFRAÇÃO DETECTADA — O veículo ultrapassou o limite de velocidade da via."
+            status_banner = "INFRAÇÃO COMPROVADA (TVM) — Velocidade média acima do limite da via."
         else:
             pdf.set_fill_color(220, 252, 231)
             pdf.set_draw_color(134, 239, 172)
             pdf.set_text_color(22, 101, 52)
-            status_banner = "REGULAR — O veículo permaneceu dentro do limite de velocidade da via."
+            status_banner = "REGULAR / SEM INFRAÇÃO COMPROVADA — Velocidade média dentro do limite da via."
 
         pdf.set_font(fonte, "B", 10)
         pdf.cell(pdf.epw, 9, txt(f"  {status_banner}"), border=1, fill=True, new_x="LMARGIN", new_y="NEXT")
@@ -2952,11 +3249,34 @@ class AplicacaoRadarCalculo:
 
         tempo_mmss = formatar_minutos_para_mmss(res.tempo_total_min)
         tempo_exc_mmss = formatar_minutos_para_mmss(res.tempo_excesso_min)
+        eh_constante = res.modo_perfil == MODO_PERFIL_CONSTANTE
+        nome_perfil_pdf = (
+            "Perfil Constante (Mínimo garantido pelo TVM: v(t) = v_méd)"
+            if eh_constante
+            else "Perfil Oscilatório Simulado (Didático)"
+        )
+
         if res.infracao:
+            if eh_constante:
+                frase_excessos = (
+                    f"Pelo Teorema do Valor Médio, como v_méd > v_limite, a infração é comprovada. "
+                    f"No perfil constante, todo o trajeto de {_fmt_num(res.distancia_excesso_km, 3)} km "
+                    f"(100,0%) durante {_fmt_num(res.tempo_excesso_min, 2)} min ({tempo_exc_mmss}) ocorre acima do limite."
+                )
+            else:
+                frase_excessos = (
+                    f"Pelo Teorema do Valor Médio, como v_méd > v_limite, a infração é comprovada. "
+                    f"Na simulação oscilatória didática, foram estimados {len(res.trechos_excesso)} trecho(s) acima do limite, "
+                    f"somando {_fmt_num(res.distancia_excesso_km, 3)} km ({_fmt_num(res.percentual_excesso, 1)}% do percurso) "
+                    f"durante {_fmt_num(res.tempo_excesso_min, 2)} min ({tempo_exc_mmss})."
+                )
+        elif res.trechos_excesso:
             frase_excessos = (
-                f"Foram identificados {len(res.trechos_excesso)} trecho(s) acima do limite, "
-                f"somando {_fmt_num(res.distancia_excesso_km, 3)} km ({_fmt_num(res.percentual_excesso, 1)}% do percurso) "
-                f"percorridos em excesso durante {_fmt_num(res.tempo_excesso_min, 2)} min ({tempo_exc_mmss})."
+                f"Não há infração comprovada pelo TVM, pois v_méd ≤ v_limite (existem infinitas trajetórias "
+                f"compatíveis, inclusive velocidade constante igual a v_méd). Apenas na simulação oscilatória didática "
+                f"surgiram {len(res.trechos_excesso)} trecho(s) hipotético(s) acima do limite, somando "
+                f"{_fmt_num(res.distancia_excesso_km, 3)} km ({_fmt_num(res.percentual_excesso, 1)}%) durante "
+                f"{_fmt_num(res.tempo_excesso_min, 2)} min ({tempo_exc_mmss}) — sem comprovação de infração."
             )
         else:
             frase_excessos = (
@@ -2968,22 +3288,30 @@ class AplicacaoRadarCalculo:
                 f"O veículo de placa {res.placa} entrou no trecho às {res.horario_entrada}, "
                 f"saiu às {res.horario_saida} e percorreu os {_fmt_num(res.distancia_total_km, 2)} km "
                 f"monitorados em {_fmt_num(res.tempo_total_min, 2)} minutos ({tempo_mmss}). "
-                f"O limite permitido na via é de {_fmt_num(res.limite_kmh, 1)} km/h."
+                f"O limite permitido na via é de {_fmt_num(res.limite_kmh, 1)} km/h. "
+                f"Modo visualizado: {nome_perfil_pdf}."
             )
         else:
             texto_inicio_resumo = (
                 f"O veículo de placa {res.placa} percorreu os {_fmt_num(res.distancia_total_km, 2)} km do trecho "
                 f"monitorado em {_fmt_num(res.tempo_total_min, 2)} minutos ({tempo_mmss}). O limite permitido na via "
-                f"é de {_fmt_num(res.limite_kmh, 1)} km/h."
+                f"é de {_fmt_num(res.limite_kmh, 1)} km/h. Modo visualizado: {nome_perfil_pdf}."
             )
+
+        frase_velocidades = (
+            f"A velocidade média registrada no trajeto foi de {_fmt_num(res.velocidade_media_kmh, 2)} km/h "
+            f"(mantida constante em todo o percurso no modo selecionado)."
+            if eh_constante
+            else (
+                f"A velocidade média registrada no trajeto foi de {_fmt_num(res.velocidade_media_kmh, 2)} km/h, "
+                f"enquanto a curva didática simulada atingiu pico hipotético de {_fmt_num(res.velocidade_max_kmh, 2)} km/h "
+                f"(por volta de {_fmt_num(res.tempo_vmax_min, 2)} min, próximo ao km {_fmt_num(res.pos_vmax_km, 2)})."
+            )
+        )
 
         resumo_paragrafos = [
             texto_inicio_resumo,
-            (
-                f"A velocidade média registrada no trajeto foi de {_fmt_num(res.velocidade_media_kmh, 2)} km/h, "
-                f"enquanto a velocidade máxima estimada atingiu {_fmt_num(res.velocidade_max_kmh, 2)} km/h "
-                f"(por volta de {_fmt_num(res.tempo_vmax_min, 2)} min, próximo ao km {_fmt_num(res.pos_vmax_km, 2)})."
-            ),
+            frase_velocidades,
             frase_excessos,
         ]
         pdf.set_font(fonte, "", 10)
@@ -2997,7 +3325,10 @@ class AplicacaoRadarCalculo:
         indicadores = [
             ("Placa", res.placa),
             ("Vel. Média", f"{_fmt_num(res.velocidade_media_kmh, 2)} km/h"),
-            ("Vel. Máxima", f"{_fmt_num(res.velocidade_max_kmh, 2)} km/h"),
+            (
+                "Vel. Constante" if eh_constante else "Vel. Máx. (Sim.)",
+                f"{_fmt_num(res.velocidade_max_kmh, 2)} km/h",
+            ),
             ("Limite da Via", f"{_fmt_num(res.limite_kmh, 1)} km/h"),
         ]
         y_cards = pdf.get_y()
@@ -3016,8 +3347,13 @@ class AplicacaoRadarCalculo:
             pdf.cell(col_w - 6, 5, txt(valor))
         pdf.set_xy(pdf.l_margin, y_cards + 17)
 
-        # 2. Tabela de Trechos com Excesso de Velocidade
-        secao_titulo("2. Trechos com Excesso de Velocidade")
+        # 2. Tabela de Trechos acima do limite
+        if res.infracao:
+            secao_titulo("2. Trechos Acima do Limite (Infração Comprovada via TVM)")
+        elif res.trechos_excesso:
+            secao_titulo("2. Trechos Hipotéticos na Simulação Didática (Sem Infração TVM)")
+        else:
+            secao_titulo("2. Trechos com Excesso de Velocidade")
         if res.trechos_excesso:
             larguras_col = [12.0, 44.0, 44.0, 26.0, 27.0, 27.0]
             cabecalhos_tab = [
@@ -3064,7 +3400,7 @@ class AplicacaoRadarCalculo:
 
         # 3. Gráficos da Análise com legenda curta explicativa abaixo de cada gráfico
         imagens = self._salvar_imagens_graficos_temp()
-        descricoes = descricoes_graficos_relatorio()
+        descricoes = descricoes_graficos_relatorio(res)
         try:
             for idx_par in range(0, len(imagens), 2):
                 pdf.add_page()
@@ -3118,7 +3454,22 @@ class AplicacaoRadarCalculo:
             pdf.multi_cell(pdf.epw, 4.8, txt(_formatar_texto_pt_br(res.explicacao_calculo)), new_x="LMARGIN", new_y="NEXT")
             pdf.ln(2)
 
-            if res.pontos_tvm:
+            if eh_constante:
+                pdf.set_font(fonte, "B", 9)
+                pdf.cell(0, 5.5, txt("Pontos onde v(c) = v_méd:"), new_x="LMARGIN", new_y="NEXT")
+                pdf.set_font(fonte, "", 8.8)
+                pdf.multi_cell(
+                    pdf.epw,
+                    4.5,
+                    txt(
+                        f"  Todos os instantes c ∈ (0, {_fmt_num(res.tempo_total_min, 2)} min) satisfazem "
+                        f"v(c) = {_fmt_num(res.velocidade_media_kmh, 2)} km/h (ex.: c = {_fmt_num(res.tempo_total_min / 2.0, 4)} min)."
+                    ),
+                    new_x="LMARGIN",
+                    new_y="NEXT",
+                )
+                pdf.ln(1.5)
+            elif res.pontos_tvm:
                 pdf.set_font(fonte, "B", 9)
                 pdf.cell(0, 5.5, txt("Pontos onde v(c) = v_méd:"), new_x="LMARGIN", new_y="NEXT")
                 pdf.set_font(fonte, "", 8.8)
@@ -3138,7 +3489,15 @@ class AplicacaoRadarCalculo:
             pdf.set_font(fonte, "B", 9)
             pdf.cell(0, 5.5, txt("Pontos críticos da velocidade (v'(t) = 0):"), new_x="LMARGIN", new_y="NEXT")
             pdf.set_font(fonte, "", 8.8)
-            if res.pontos_criticos:
+            if eh_constante:
+                pdf.multi_cell(
+                    pdf.epw,
+                    4.5,
+                    txt("  No perfil constante, v'(t) = a(t) = 0 em todo o intervalo [0, T]."),
+                    new_x="LMARGIN",
+                    new_y="NEXT",
+                )
+            elif res.pontos_criticos:
                 for idx, pc in enumerate(res.pontos_criticos, start=1):
                     pdf.multi_cell(
                         pdf.epw,
@@ -3160,8 +3519,8 @@ class AplicacaoRadarCalculo:
                 pdf.epw,
                 4.5,
                 txt(
-                    "Observação: Perfil simulado para fins didáticos — o perfil instantâneo s(t) é modelado "
-                    "de forma determinística a partir da placa do veículo."
+                    "Observação: Apenas v_méd > v_limite comprova infração pelo TVM a partir dos dois pórticos. "
+                    "O perfil oscilatório é modelado de forma determinística a partir da placa apenas para fins didáticos."
                 ),
                 new_x="LMARGIN",
                 new_y="NEXT",

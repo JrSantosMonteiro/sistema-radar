@@ -26,6 +26,8 @@ if str(RAIZ_PROJETO) not in sys.path:
 
 from calculo import (  # noqa: E402
     DISTANCIA_PERCURSO_KM,
+    MODO_PERFIL_CONSTANTE,
+    MODO_PERFIL_OSCILATORIO,
     analisar_percurso,
     analisar_percurso_por_horarios,
     calcular_tempo_travessia,
@@ -118,30 +120,99 @@ def test_teorema_valor_medio_satisfeito() -> None:
         assert float(res.v_func(ponto.tempo_min)) == pytest.approx(res.velocidade_media_kmh, abs=1e-4)
 
 
-def test_cenario_tvm_garante_infracao_10_min_limite_80() -> None:
-    # 13 km em 10 min => v_med = 78 km/h! Wait: 13 / (10/60) = 78 km/h <= 80 km/h!
-    # Já em 9 min => v_med = 86.67 km/h > 80 km/h. Vamos testar ambos!
+def test_cenario_tvm_garante_infracao_v_media_acima_limite() -> None:
+    # 13 km em 9 min => v_med = 86.67 km/h > 80 km/h -> INFRAÇÃO COMPROVADA (TVM)
     res_9 = analisar_percurso("ABC-1234", "9", "80")
     assert res_9.velocidade_media_kmh == pytest.approx(13.0 / (9.0 / 60.0))
     assert res_9.garantido_por_tvm is True
     assert res_9.infracao is True
     assert res_9.distancia_excesso_km > 0.0
+    assert "INFRAÇÃO COMPROVADA (TVM)" in res_9.explicacao_calculo
 
 
-def test_deteccao_cruzamentos_e_integral_tfc() -> None:
-    # 10 min com limite 80: v_med = 78 km/h <= 80, mas oscilações ultrapassam 80 km/h
-    res = analisar_percurso("ABC-1234", "10", "80")
-    assert res.infracao is True
-    assert len(res.cruzamentos_limite_min) >= 1
+def test_cenario_v_media_abaixo_limite_nao_acusa_infracao_mesmo_com_picos_simulados() -> None:
+    # Caso do bug relatado: v_med ~ 69.96 km/h (11:09 = 11.15 min) com limite 80 km/h
+    # e também 10 min (v_med = 78.00 km/h <= 80 km/h):
+    # mesmo que a curva oscilatória simulada tenha picos > 80 km/h, não há infração comprovada.
+    res_6996 = analisar_percurso("ABC-1234", "11:09", "80")
+    assert res_6996.velocidade_media_kmh == pytest.approx(69.955157, abs=1e-3)
+    assert res_6996.velocidade_media_kmh <= res_6996.limite_kmh
+    assert res_6996.garantido_por_tvm is False
+    assert res_6996.infracao is False
+    assert res_6996.velocidade_max_kmh > res_6996.limite_kmh
+    assert len(res_6996.trechos_excesso) >= 1
+    assert "REGULAR / SEM INFRAÇÃO COMPROVADA" in res_6996.explicacao_calculo
 
-    # Todos os cruzamentos devem satisfazer v(t_cruz) == limite
-    for t_cruz in res.cruzamentos_limite_min:
-        assert float(res.v_func(t_cruz)) == pytest.approx(res.limite_kmh, abs=1e-4)
+    res_78 = analisar_percurso("ABC-1234", "10", "80")
+    assert res_78.velocidade_media_kmh == pytest.approx(78.0)
+    assert res_78.garantido_por_tvm is False
+    assert res_78.infracao is False
+    assert len(res_78.trechos_excesso) >= 1
+    assert len(res_78.cruzamentos_limite_min) >= 1
 
-    # Integral numérica nos trechos deve coincidir com s(t_fim) - s(t_ini) pelo TFC
-    soma_tfc = sum(tr.pos_fim_km - tr.pos_inicio_km for tr in res.trechos_excesso)
-    assert res.distancia_excesso_km == pytest.approx(soma_tfc, abs=1e-6)
-    assert 0.0 < res.percentual_excesso <= 100.0
+    # Todos os cruzamentos da simulação devem satisfazer v(t_cruz) == limite
+    for t_cruz in res_78.cruzamentos_limite_min:
+        assert float(res_78.v_func(t_cruz)) == pytest.approx(res_78.limite_kmh, abs=1e-4)
+
+    # Integral numérica nos trechos hipotéticos deve coincidir com s(t_fim) - s(t_ini) pelo TFC
+    soma_tfc = sum(tr.pos_fim_km - tr.pos_inicio_km for tr in res_78.trechos_excesso)
+    assert res_78.distancia_excesso_km == pytest.approx(soma_tfc, abs=1e-6)
+    assert 0.0 < res_78.percentual_excesso <= 100.0
+
+
+@pytest.mark.parametrize(
+    "tempo,limite,modo",
+    [
+        ("9.75", "80", MODO_PERFIL_OSCILATORIO),
+        ("9.75", "80", MODO_PERFIL_CONSTANTE),
+        ("13", "60", MODO_PERFIL_OSCILATORIO),
+        ("13", "60", MODO_PERFIL_CONSTANTE),
+    ],
+)
+def test_caso_limite_v_media_igual_limite(tempo: str, limite: str, modo: str) -> None:
+    res = analisar_percurso("BRA2E19", tempo, limite, modo_perfil=modo)
+    assert res.velocidade_media_kmh == pytest.approx(res.limite_kmh, abs=1e-12)
+    assert res.garantido_por_tvm is False
+    assert res.infracao is False
+    assert "REGULAR / SEM INFRAÇÃO COMPROVADA" in res.explicacao_calculo
+
+
+def test_caso_limite_por_horarios_igual_ao_limite() -> None:
+    # 00:09:45 = 585s = 9.75 min => v_med = 13 / (9.75/60) = 80.0 km/h exatos
+    res = analisar_percurso_por_horarios("ABC-1234", "10:00:00", "10:09:45", "80")
+    assert res.velocidade_media_kmh == pytest.approx(80.0, abs=1e-12)
+    assert res.infracao is False
+    assert res.garantido_por_tvm is False
+
+
+def test_perfil_constante_tvm_regular_e_infracao() -> None:
+    # Regular (v_med = 78 <= 80): linha reta sem picos artificiais
+    res_reg = analisar_percurso("ABC-1234", "10", "80", modo_perfil=MODO_PERFIL_CONSTANTE)
+    assert res_reg.modo_perfil == MODO_PERFIL_CONSTANTE
+    assert res_reg.infracao is False
+    assert res_reg.garantido_por_tvm is False
+    assert res_reg.velocidade_max_kmh == pytest.approx(78.0)
+    assert res_reg.velocidade_min_kmh == pytest.approx(78.0)
+    assert res_reg.trechos_excesso == []
+    assert res_reg.pontos_criticos == []
+
+    t_grid = np.linspace(0.0, res_reg.tempo_total_min, 200)
+    assert np.allclose(res_reg.v_func(t_grid), 78.0, atol=1e-9)
+    assert np.allclose(res_reg.a_func(t_grid), 0.0, atol=1e-9)
+    assert np.allclose(res_reg.s_func(t_grid), (78.0 / 60.0) * t_grid, atol=1e-9)
+
+    # Infração (v_med = 86.67 > 80): todo o trecho está acima do limite
+    res_inf = analisar_percurso("ABC-1234", "9", "80", modo_perfil=MODO_PERFIL_CONSTANTE)
+    assert res_inf.infracao is True
+    assert res_inf.garantido_por_tvm is True
+    assert len(res_inf.trechos_excesso) == 1
+    assert res_inf.distancia_excesso_km == pytest.approx(DISTANCIA_PERCURSO_KM)
+    assert res_inf.percentual_excesso == pytest.approx(100.0)
+
+
+def test_modo_perfil_invalido_gera_erro() -> None:
+    with pytest.raises(ValueError):
+        analisar_percurso("ABC-1234", "10", "80", modo_perfil="desconhecido")
 
 
 def test_cenario_regular_sem_excesso() -> None:
@@ -156,11 +227,16 @@ def test_cenario_regular_sem_excesso() -> None:
 
 
 def test_relatorio_texto_contem_informacoes_principais() -> None:
-    res = analisar_percurso("BRA2E19", "10", "80")
-    texto = gerar_relatorio_texto(res)
-    assert "BRA2E19" in texto
-    assert "13.00 km" in texto
-    assert "TEOREMA DO VALOR MÉDIO" in texto
+    res_reg = analisar_percurso("BRA2E19", "10", "80")
+    texto_reg = gerar_relatorio_texto(res_reg)
+    assert "BRA2E19" in texto_reg
+    assert "13.00 km" in texto_reg
+    assert "TEOREMA DO VALOR MÉDIO" in texto_reg
+    assert "REGULAR / SEM INFRAÇÃO COMPROVADA" in texto_reg
+
+    res_inf = analisar_percurso("BRA2E19", "9", "80")
+    texto_inf = gerar_relatorio_texto(res_inf)
+    assert "INFRAÇÃO COMPROVADA (TVM)" in texto_inf
 
 
 def test_calcular_tempo_travessia_caso_normal() -> None:

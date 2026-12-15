@@ -11,15 +11,17 @@ Sistema desktop desenvolvido em Python (Tkinter + Matplotlib + fpdf2) para anál
   - Horário de entrada e horário de saída no formato `hh:mm:ss` (24 horas, ex.: `14:30:00`), com cálculo automático do tempo de travessia em minutos (incluindo passagem pela meia-noite, ex.: `23:58:00` até `00:06:00` = `8 min`) e exibição em campo somente leitura;
   - Limite máximo de velocidade editável (padrão `80 km/h`);
   - Extensão do percurso de trecho fixo (`13 km`), exibida no cartão de entrada (`Trecho fixo: 13 km`).
-- **Modelagem Matemática (Cálculo 1)**:
-  - Função posição $s(t)$ contínua em $[0, T]$, derivável em $(0, T)$ (spline cúbica $C^2$) e estritamente crescente ($s'(t) > 0$), com $s(0)=0$ e $s(T)=13\text{ km}$, gerada de forma determinística a partir do hash SHA-256 da placa;
-  - Velocidade instantânea $v(t) = 60 \cdot s'(t)$ (km/h) e aceleração $a(t) = v'(t)$ com derivação analítica e verificação simbólica via `SymPy`;
-  - Velocidade média $v_{\text{méd}} = \frac{13}{T/60}$ e localização numérica dos pontos $c \in (0, T)$ do **Teorema do Valor Médio (Lagrange)**;
-  - Busca de pontos críticos ($v'(t) = 0$) com **Teste da Derivada Segunda** para determinar o máximo global;
-  - Localização das raízes de $v(t) = \text{limite}$ pelo método numérico `brentq` (`SciPy`) e cálculo da distância em excesso por integração numérica (`scipy.integrate.quad`).
+- **Modelagem Matemática (Cálculo 1) e Regra de Infração pelo TVM**:
+  - **Critério exclusivo de infração ($v_{\text{méd}} > v_{\text{limite}}$)**: Dispondo apenas dos instantes de entrada e saída nos dois pórticos ($s(0) = 0$ e $s(T) = 13\text{ km}$), o **Teorema do Valor Médio (Lagrange)** garante somente a existência de pelo menos um instante $c \in (0, T)$ em que $v(c) = v_{\text{méd}} = \frac{13}{T/60}$:
+    - Quando $v_{\text{méd}} > v_{\text{limite}}$: **INFRAÇÃO COMPROVADA (TVM)**, pois existe obrigatoriamente ao menos um ponto $c \in (0, T)$ com $v(c) = v_{\text{méd}} > v_{\text{limite}}$;
+    - Quando $v_{\text{méd}} \le v_{\text{limite}}$: **REGULAR / SEM INFRAÇÃO COMPROVADA**, pois infinitas trajetórias contínuas e deriváveis são compatíveis com a mesma integral $\int_0^T \frac{v(t)}{60}\,dt = 13\text{ km}$ (inclusive velocidade constante $v(t) = v_{\text{méd}} \le v_{\text{limite}}$).
+  - **Dois modos de perfil de trajetória na interface**:
+    - **Perfil Constante (Mínimo garantido pelo TVM)**: trajetória linear $s(t) = \frac{v_{\text{méd}}}{60}t$, com $v(t) = v_{\text{méd}}$ constante e $a(t) = 0$, sem picos artificiais;
+    - **Perfil Oscilatório Simulado (Didático)**: spline cúbica $C^2$ estritamente crescente ($s'(t) > 0$) gerada de forma determinística a partir do hash SHA-256 da placa, usada exclusivamente para demonstrar pontos críticos ($v'(t) = 0$), Teste da Derivada Segunda ($a(t) = v'(t)$), raízes via `brentq` (`SciPy`) e integral numérica (`scipy.integrate.quad`). Eventuais trechos acima do limite quando $v_{\text{méd}} \le v_{\text{limite}}$ são sinalizados como **excesso hipotético da simulação didática**, sem comprovar infração.
 - **Visualização Gráfica, Interface e Exportação**:
+  - Seletor de **Modo de perfil** acima dos gráficos para alternar em tempo real entre **Constante (Mínimo TVM)** e **Oscilatório Simulado (Didático)**;
   - 5 abas de visualização: **Posição s(t)**, **Velocidade v(t)**, **Vel. × Posição**, **Aceleração a(t)** e **Visão Geral** (alternando entre **Grade 2×2** compacta sem legendas e **Lista de gráficos** com legendas abaixo de cada gráfico, exibindo a placa uma única vez no topo);
-  - Painel de resultados com destaque de comparação com o limite, indicadores neutros (vermelho apenas para o que ultrapassa o limite), análise matemática (TVM e derivadas) com quebra de linha e rolagem, tabela de trechos em excesso e aviso visível de perfil simulado para fins didáticos;
+  - Painel de resultados diferenciando visualmente **INFRAÇÃO COMPROVADA (TVM)** (vermelho) de **REGULAR / SEM INFRAÇÃO COMPROVADA** (verde) e **excesso hipotético em simulação didática** (âmbar), com análise matemática (TVM e derivadas) e tabela de trechos;
   - Padronização em português do Brasil com **vírgula decimal** e unidade **`min`** na interface, nos eixos/legendas/dicas dos gráficos e nos relatórios;
   - Inspeção interativa por hover, barra de ferramentas nos gráficos e botões de exportação habilitados somente após a realização de um cálculo (ocultos/desativados no estado inicial e após **Limpar**);
   - Exportação de relatório completo em **PDF** (com fonte Lato e gráficos legendados) ou **TXT**, além da exportação somente dos gráficos em **PDF** (paisagem).
@@ -82,4 +84,4 @@ pyinstaller --noconfirm --onefile --windowed --name "Fiscalização de Velocidad
 
 O executável será gerado em `dist\Fiscalização de Velocidade por Trecho.exe`.
 
-> **Observação acadêmica:** Como o sistema recebe apenas a placa e o tempo total de travessia, o perfil instantâneo $s(t)$ é simulado de maneira determinística e plausível para fins didáticos, não substituindo equipamentos metrológicos homologados pelo INMETRO.
+> **Observação acadêmica:** Como o sistema recebe apenas a placa e os horários de entrada e saída nos dois pórticos, somente $v_{\text{méd}} > v_{\text{limite}}$ comprova infração pelo Teorema do Valor Médio. O perfil oscilatório $s(t)$ é simulado de maneira determinística apenas para fins didáticos (ilustração de derivadas, pontos críticos e integrais), não substituindo equipamentos metrológicos homologados pelo INMETRO.
